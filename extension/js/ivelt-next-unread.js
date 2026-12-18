@@ -24,7 +24,7 @@
     }
   ];
 
-  const BTN_CLASS = 'ivelt-next-unread-btn';
+  const BTN_CLASS = 'ivelt-unread-nav-btn';
 
   function getUnreadNotifications(dropdownSelector) {
     const items = Array.from(document.querySelectorAll(`${dropdownSelector} ul > li`));
@@ -97,37 +97,40 @@
     return waitForNotificationItems(cfg.dropdownId, 1500);
   }
 
-  async function handleNextUnreadClick(event, cfg) {
+  async function navigateToUnread(event, cfg, pickMode) {
     event.preventDefault();
     event.stopPropagation();
 
     const unread = await ensureDropdownLoaded(cfg);
     if (!unread.length) return;
 
-    const next = unread[0];
+    const target = pickMode === 'oldest'
+      ? unread[unread.length - 1]
+      : unread[0];
 
-    if (next.markLink?.href) {
-      fetch(next.markLink.href, { credentials: 'same-origin' }).catch(() => {});
+    if (target.markLink?.href) {
+      fetch(target.markLink.href, { credentials: 'same-origin' }).catch(() => {});
     }
 
-    window.location.href = next.targetUrl;
+    window.location.href = target.targetUrl;
   }
 
-  function createButton(cfg) {
+  function createNavButton(cfg, pickMode) {
+    const isOldest = pickMode === 'oldest';
     const btn = document.createElement('a');
-    btn.id = `${BTN_CLASS}_${cfg.key}`;
+    btn.id = `ivelt_${pickMode}_unread_btn_${cfg.key}`;
     btn.className = BTN_CLASS;
-    btn.href = `#next-unread-${cfg.key}`;
-    btn.title = 'Next Unread Notification';
-    btn.setAttribute('aria-label', 'Next Unread Notification');
-    btn.textContent = '⏭';
+    btn.href = `#${pickMode}-unread-${cfg.key}`;
+    btn.title = isOldest ? 'Oldest Unread Notification' : 'Newest Unread Notification';
+    btn.setAttribute('aria-label', btn.title);
+    btn.textContent = isOldest ? '⏮' : '⏭';
 
     btn.style.cssText = [
       'display: inline-flex',
       'align-items: center',
       'justify-content: center',
-      'margin: 0 4px',
-      'padding: 2px 6px',
+      'margin: 0 2px',
+      'padding: 2px 5px',
       'border: 1px solid rgba(0, 0, 0, 0.2)',
       'border-radius: 3px',
       'background: #ffffff',
@@ -139,14 +142,14 @@
       'vertical-align: middle'
     ].join(';');
 
-    btn.addEventListener('click', (e) => handleNextUnreadClick(e, cfg));
+    btn.addEventListener('click', (e) => navigateToUnread(e, cfg, pickMode));
     return btn;
   }
 
-  function cleanupDuplicates(parentLi, keepId) {
+  function cleanupDuplicates(parentLi, keepIds) {
     if (!parentLi) return;
-    parentLi.querySelectorAll(`.${BTN_CLASS}, [id^="ivelt_next_unread_btn"]`).forEach((el) => {
-      if (el.id !== keepId) {
+    parentLi.querySelectorAll(`.${BTN_CLASS}, [id^="ivelt_next_unread_btn"], [id^="ivelt_oldest_unread_btn"]`).forEach((el) => {
+      if (!keepIds.includes(el.id)) {
         el.remove();
       }
     });
@@ -170,22 +173,31 @@
     const trigger = document.querySelector(cfg.buttonId);
     if (!trigger) return;
 
-    const expectedId = `${BTN_CLASS}_${cfg.key}`;
+    const newestId = `ivelt_newest_unread_btn_${cfg.key}`;
+    const oldestId = `ivelt_oldest_unread_btn_${cfg.key}`;
     const parentLi = trigger.closest('li');
-    cleanupDuplicates(parentLi, expectedId);
+    cleanupDuplicates(parentLi, [newestId, oldestId]);
 
-    let btn = document.getElementById(expectedId);
-    if (!btn) {
-      btn = createButton(cfg);
-      trigger.insertAdjacentElement('afterend', btn);
+    let newestBtn = document.getElementById(newestId);
+    let oldestBtn = document.getElementById(oldestId);
+
+    if (!newestBtn || !oldestBtn) {
+      newestBtn = createNavButton(cfg, 'newest');
+      oldestBtn = createNavButton(cfg, 'oldest');
+      trigger.insertAdjacentElement('afterend', oldestBtn);
+      oldestBtn.insertAdjacentElement('afterend', newestBtn);
     }
 
-    updateButtonState(btn, cfg.dropdownId);
+    updateButtonState(newestBtn, cfg.dropdownId);
+    updateButtonState(oldestBtn, cfg.dropdownId);
 
     const list = document.querySelector(cfg.dropdownId);
     if (list && !list.dataset.iveltUnreadObserved) {
       list.dataset.iveltUnreadObserved = 'true';
-      new MutationObserver(() => updateButtonState(btn, cfg.dropdownId)).observe(list, {
+      new MutationObserver(() => {
+        updateButtonState(newestBtn, cfg.dropdownId);
+        updateButtonState(oldestBtn, cfg.dropdownId);
+      }).observe(list, {
         childList: true,
         subtree: true
       });
@@ -206,7 +218,11 @@
       scheduled = false;
       const missing = CONFIGS.some((cfg) => {
         const trigger = document.querySelector(cfg.buttonId);
-        return trigger && !document.getElementById(`${BTN_CLASS}_${cfg.key}`);
+        return (
+          trigger &&
+          (!document.getElementById(`ivelt_newest_unread_btn_${cfg.key}`) ||
+            !document.getElementById(`ivelt_oldest_unread_btn_${cfg.key}`))
+        );
       });
       if (missing) {
         initAll();
